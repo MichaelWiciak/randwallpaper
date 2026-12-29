@@ -131,6 +131,11 @@ import "github.com/MichaelWiciak/randwallpaper"
 func Generate(width, height int, output string, opts ...Option) error
 ```
 
+Each PNG is written to a temporary file in the output directory. Once encoding
+and closing succeed, the file is renamed into place. If a write fails, `Generate`
+returns the error and leaves any previous PNG in place. A batch keeps the
+images it has already saved.
+
 ### Options
 
 ```go

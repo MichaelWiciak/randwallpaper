@@ -9,6 +9,7 @@
 package randwallpaper
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -76,6 +77,53 @@ func generateImage(width, height int, rng *rand.Rand) *image.NRGBA {
 	return img
 }
 
+// writePNG keeps the destination untouched until encoding and closing succeed.
+func writePNG(filename string, encode func(*os.File) error) error {
+	// Use the same creation mode as os.Create, subject to the caller's umask.
+	mode := os.FileMode(0666)
+	info, err := os.Lstat(filename)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("randwallpaper: cannot inspect output file: %w", err)
+	}
+	if err == nil && info.Mode().IsRegular() {
+		mode = info.Mode().Perm()
+	}
+	// Preserve link/.. components so the OS resolves the same parent for both names.
+	dir, _ := filepath.Split(filename)
+	temp := fmt.Sprintf("%s.randwallpaper-%016x.tmp", dir, rand.Uint64())
+	f, err := os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return fmt.Errorf("randwallpaper: cannot create temporary file: %w", err)
+	}
+	published := false
+	defer func() {
+		if !published {
+			_ = os.Remove(temp)
+		}
+	}()
+
+	if err := encodeAndClose(f, encode); err != nil {
+		return err
+	}
+	if err := os.Rename(temp, filename); err != nil {
+		return fmt.Errorf("randwallpaper: cannot replace output file: %w", err)
+	}
+	published = true
+	return nil
+}
+
+func encodeAndClose(f *os.File, encode func(*os.File) error) (err error) {
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("randwallpaper: close failed: %w", closeErr))
+		}
+	}()
+	if err := encode(f); err != nil {
+		return fmt.Errorf("randwallpaper: png encode failed: %w", err)
+	}
+	return nil
+}
+
 func Generate(width, height int, output string, opts ...Option) error {
 	if width <= 0 || height <= 0 {
 		return fmt.Errorf("randwallpaper: width and height must be positive, got %dx%d", width, height)
@@ -107,21 +155,10 @@ func Generate(width, height int, output string, opts ...Option) error {
 			}
 			filename = filepath.Join(dir, fmt.Sprintf("%s_%d.png", base, idx))
 		}
-		f, err := os.Create(filename)
-		if err != nil {
-			return fmt.Errorf("randwallpaper: cannot create file: %w", err)
-		}
-		defer func() {
-			if cerr := f.Close(); cerr != nil {
-				fmt.Fprintf(os.Stderr, "randwallpaper: warning: close failed: %v\n", cerr)
-			}
-		}()
-
 		img := generateImage(width, height, rng)
-		if err := png.Encode(f, img); err != nil {
-			return fmt.Errorf("randwallpaper: png encode failed: %w", err)
-		}
-		return nil
+		return writePNG(filename, func(f *os.File) error {
+			return png.Encode(f, img)
+		})
 	}
 
 	for i := 1; i <= cfg.count; i++ {
