@@ -6,6 +6,7 @@ import (
 )
 
 type mask interface {
+	// At returns a grayscale value in [0, 1].
 	At(x, y int) float64
 	Width() int
 	Height() int
@@ -37,18 +38,20 @@ type normalMask struct {
 
 func newNormalMask(width, height int, rng *rand.Rand) *normalMask {
 	data := make([]float64, width*height)
-	minVal := 0.0
+	minVal, maxVal := math.Inf(1), math.Inf(-1)
 	for i := range data {
 		v := rng.NormFloat64()
 		data[i] = v
-		if v < minVal {
-			minVal = v
-		}
+		minVal = min(minVal, v)
+		maxVal = max(maxVal, v)
 	}
-	if minVal < 0 {
-		for i := range data {
-			data[i] -= minVal
+	if span := maxVal - minVal; span > 0 {
+		for i, v := range data {
+			data[i] = (v - minVal) / span
 		}
+	} else {
+		// A constant mask, including a single pixel, has no contrast.
+		clear(data)
 	}
 	return &normalMask{data: data, width: width, height: height}
 }
