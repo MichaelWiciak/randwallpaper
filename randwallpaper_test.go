@@ -1,6 +1,7 @@
 package randwallpaper
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -419,6 +420,128 @@ func TestGeneratePNG(t *testing.T) {
 	b := img.Bounds()
 	if b.Dx() != 50 || b.Dy() != 30 {
 		t.Fatalf("image bounds = %dx%d, expected 50x30", b.Dx(), b.Dy())
+	}
+}
+
+func TestGenerateReplacesPNG(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "previous.png")
+	if err := os.WriteFile(name, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backup := name + ".bak"
+	if err := os.Link(name, backup); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if err := Generate(8, 8, name, WithSeed(42)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != "previous" {
+		t.Error("Generate overwrote the original file in place")
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := png.Decode(bytes.NewReader(data)); err != nil {
+		t.Errorf("invalid replacement PNG: %v", err)
+	}
+}
+
+func TestWritePNGFailure(t *testing.T) {
+	writeErr := errors.New("write failed")
+	for _, tc := range []struct {
+		name     string
+		existing bool
+		want     error
+	}{
+		{"partial write", false, writeErr},
+		{"partial write replacing a file", true, writeErr},
+		{"close", false, os.ErrClosed},
+		{"close replacing a file", true, os.ErrClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			name := filepath.Join(dir, "out.png")
+			wantFiles := 0
+			if tc.existing {
+				wantFiles = 1
+				if err := os.WriteFile(name, []byte("previous"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := writePNG(name, func(f *os.File) error {
+				if _, err := f.WriteString("partial"); err != nil {
+					return err
+				}
+				if tc.want == os.ErrClosed {
+					// Make the final Close fail after a successful write.
+					return f.Close()
+				}
+				return writeErr
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("writePNG error = %v, want %v", err, tc.want)
+			}
+			if tc.existing {
+				if data, err := os.ReadFile(name); err != nil || string(data) != "previous" {
+					t.Fatalf("previous output changed: %q, %v", data, err)
+				}
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != wantFiles {
+				t.Fatalf("unexpected files after failure: %v, %v", files, err)
+			}
+		})
+	}
+}
+
+func TestWritePNGUsesDestinationDirectory(t *testing.T) {
+	dir := t.TempDir()
+	child := filepath.Join(dir, "images", "child")
+	if err := os.MkdirAll(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(child, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Keep the parent component for the OS to resolve through the link.
+	parent := link + string(os.PathSeparator) + ".."
+	want, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = writePNG(parent+string(os.PathSeparator)+"out.png", func(f *os.File) error {
+		tempDir, _ := filepath.Split(f.Name())
+		got, err := os.Stat(tempDir)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(got, want) {
+			t.Errorf("temporary file in %q, want the directory resolved by %q", tempDir, parent)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGenerateRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "out.png")
+	if err := os.Mkdir(name, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(8, 8, name, WithSeed(42)); err == nil {
+		t.Fatal("expected replacing a directory to fail")
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 || !files[0].IsDir() || files[0].Name() != "out.png" {
+		t.Fatalf("unexpected files after rename failure: %v, %v", files, err)
 	}
 }
 
