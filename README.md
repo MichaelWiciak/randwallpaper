@@ -30,12 +30,12 @@ randwallpaper generates unique, procedural wallpapers using a three-step process
 
 ### 1. Mask generation
 
-A mask is a grayscale image of the same dimensions as the final wallpaper. It determines the "terrain" the path will follow. There are three randomly chosen strategies used by randwallpaper:
+A mask is a grayscale image of the same dimensions as the final wallpaper. All mask values lie in the range [0, 1]. They determine the "terrain" the path will follow. There are three randomly chosen strategies used by randwallpaper:
 
 | Mask         | Description                                                                                                                                      |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | SaltPepper   | Random binary noise as each pixel is a 0 or 1, which produces high-contrast, jagged patterns.                                                    |
-| Normal       | Gaussian noise so each pixel is drawn from N(0,1), producing smooth random patterns                                                              |
+| Normal       | Independent samples from N(0,1) produce Gaussian white noise. The minimum maps to 0 and the maximum to 1. A constant mask maps to 0.             |
 | GaussianBlob | Random centers placed in the image, blurred with a Gaussian filter, which produces blob-like gradients. Usually, this produces the best results. |
 
 ### 2. Path finding
@@ -130,6 +130,8 @@ import "github.com/MichaelWiciak/randwallpaper"
 //
 func Generate(width, height int, output string, opts ...Option) error
 ```
+
+Each image can contain up to 16,777,216 pixels, enough for two 3840×2160 displays side by side. Both dimensions must be positive. `Generate` checks this limit before creating files or allocating image buffers.
 
 ### Options
 

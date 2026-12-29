@@ -12,10 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
-const gaussianBlobMaskGoldenHash = 0x95bc71858031815
+const gaussianBlobMaskGoldenHash uint64 = 0x95bc71858031815
 
 func TestSaltPepperMask(t *testing.T) {
 	rng := rand.New(rand.NewPCG(42, 1))
@@ -56,10 +57,16 @@ func TestNormalMask(t *testing.T) {
 	for y := range 30 {
 		for x := range 50 {
 			v := m.At(x, y)
-			if v < 0 {
-				t.Fatalf("normalMask value at (%d,%d) = %f, expected >= 0", x, y, v)
+			if math.IsNaN(v) || v < 0 || v > 1 {
+				t.Fatalf("normalMask value at (%d,%d) = %f, expected finite value in [0,1]", x, y, v)
 			}
 		}
+	}
+	if slices.Min(m.data) != 0 || slices.Max(m.data) != 1 {
+		t.Fatal("normalMask did not span [0,1]")
+	}
+	if v := newNormalMask(1, 1, rng).At(0, 0); v != 0 {
+		t.Fatalf("single-pixel normalMask = %f, expected 0", v)
 	}
 }
 
@@ -565,6 +572,24 @@ func TestGenerateInvalidDimensions(t *testing.T) {
 		err := Generate(tc.w, tc.h, t.TempDir()+"/out", WithSeed(42))
 		if err == nil {
 			t.Fatalf("expected error for %dx%d, got nil", tc.w, tc.h)
+		}
+	}
+}
+
+func TestPixelLimit(t *testing.T) {
+	// Check the boundary without generating large images.
+	if err := validateDimensions(4096, 4096); err != nil {
+		t.Fatalf("at the pixel limit: %v", err)
+	}
+	for _, tc := range []struct{ w, h int }{
+		{maxPixels + 1, 1},
+		{4096, 4097},
+		{math.MaxInt, 2},
+		{2, math.MaxInt},
+	} {
+		err := validateDimensions(tc.w, tc.h)
+		if err == nil || !strings.Contains(err.Error(), "pixels per image") {
+			t.Errorf("%dx%d: expected a pixel limit error, got %v", tc.w, tc.h, err)
 		}
 	}
 }

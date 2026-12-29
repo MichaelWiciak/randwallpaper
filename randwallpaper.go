@@ -76,9 +76,25 @@ func generateImage(width, height int, rng *rand.Rand) *image.NRGBA {
 	return img
 }
 
-func Generate(width, height int, output string, opts ...Option) error {
+// Each pixel needs a mask value, a path entry and visited state in
+// addition to its output colour. Allow up to a pair of 4K UHD displays.
+const maxPixels = 16 * 1024 * 1024
+
+func validateDimensions(width, height int) error {
 	if width <= 0 || height <= 0 {
 		return fmt.Errorf("randwallpaper: width and height must be positive, got %dx%d", width, height)
+	}
+	// Check before multiplying so even dimensions near MaxInt are safe.
+	if width > maxPixels/height {
+		return fmt.Errorf("randwallpaper: %dx%d exceeds the limit of %d pixels per image", width, height, maxPixels)
+	}
+	return nil
+}
+
+// Generate writes one or more PNG wallpapers with up to 16,777,216 pixels each.
+func Generate(width, height int, output string, opts ...Option) error {
+	if err := validateDimensions(width, height); err != nil {
+		return err
 	}
 
 	cfg := &config{
